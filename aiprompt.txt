@@ -1,0 +1,52 @@
+You are continuing development of "BLOOD TEST", a 1-bit social deduction game for the Seeed Studio reTerminal Sticky (ESP32-S3, 3.97-inch 800x480 monochrome ePaper, Arduino framework). The current sketch is attached as blood_test.ino. Read the whole file before changing anything. The file uses CRLF line endings. Keep them.
+
+## Hardware and I/O
+- Display: Seeed_GFX (`Seeed_GFX display(Seeed_Product::reTerminal_Sticky)`). Calls used: fillScreen, fillRect, drawRect, drawLine, drawTriangle, drawCircle, fillCircle, fillTriangle, drawString(text, x, y, font 2 or 4), setTextDatum, setTextColor, display.update() after every full redraw. The API is UNVERIFIED against the library. The first compile may need fixes.
+- Buttons (INPUT_PULLUP, active LOW): SELECT/AI = GPIO 4, UP = GPIO 5, DOWN = GPIO 6. SELECT acts on release. Holding it for 1.5 s (BTN_LONG_MS) sleeps the device.
+- Buzzer: passive PWM on GPIO 48 (tone/noTone).
+- Touch: GT911 through Larry Bank's bb_captouch (class BBCapTouch, header assumed to be "bb_captouch.h", UNVERIFIED). Pins from the Seeed docs: SDA 3, SCL 2, RESET 41, INT 21, touch power enable 42 (HIGH), power hold 45 and power lock 46 (HIGH, keepPowerOn()). Init: touch.init(SDA, SCL, RESET, INT, 400000, &Wire) and check sensorType() == CT_TYPE_GT911. Reads: touch.getSamples(&TOUCHINFO), count and x[0]/y[0]. Mapping: raw portrait 480x800, swapped axes and rotated 180 degrees (x = 799 - ry, y = 479 - rx). The mapping is UNVERIFIED on hardware. Test by tapping the corners and reading serial output. readTouch() returns true once per tap (first contact).
+- Deep sleep: EXT1 wake on GPIO 4 (ESP_EXT1_WAKEUP_ANY_LOW), with gpio_hold_en(GPIO_NUM_4) before sleep and gpio_hold_dis(GPIO_NUM_4) on boot. Seeed's sleep example uses this method. Wake is UNVERIFIED on hardware.
+
+## Game design (from the master spec)
+- Modes: 1P Solo (the player is Station Commander, managing 3 AI crew: MECH. VANCE, MEDIC BLAIR, PILOT MAC) and 2P/3P/4P pass-and-play (PLAYER 1-4). Pass-and-play uses a privacy curtain before any private info.
+- Infection: Solo: the AI roll is 80% one Infected AI, 20% none. Separately, the commander is secretly Infected 10% of the time (cmdInfected). MP: 15% zero, 65% one, 20% two (two only with 3+ players).
+- Shared goal: Radio 5/5 before Generator Fuel hits 0 (start Fuel 6).
+- Personal agendas: Humans HOARDER (Fuel >= 4 at end), WHISTLEBLOWER (>=1 locked at rescue), MARTYR (Paranoia <= 2 OR locked and team wins). Infected PURIST (escape without sabotaging) and SABOTEUR (>=2 sabotages and outlive rival).
+- Turn loop: draft 2 cards (Action A/B) -> pick a card -> pick a target -> task (Repair Radio, Scavenge Fuel) or targeted action (Blood Test -2 Fuel, Shed Lockdown, Shed Key -1 Paranoia, Flamethrower). In MP, the active player chooses ASSIST or SABOTAGE on tasks if they are Infected. Blizzard malfunctions are hidden in the deck. Paranoia 0-5 drives clues (real clues below 3, fake clues at 3+). Infected targets of Blood Test become FUGITIVE and plant traps into the top 4 cards.
+- Solo AI crew act on their own each round after the commander: Hoarder scavenges, Whistleblower locks the most suspicious crewmate (or tests), Martyr scavenges when paranoia > 2, Purist repairs honestly, Saboteur sabotages until 2 sabotages, then about half the time. The assigned crewmate follows the commander's card. The "CREW ACTIONS" banner appears before the next day.
+- Win/loss: FULL VICTORY (Radio 5/5 with no uncontained Infected), ASSIMILATION LOSS (Radio 5/5 with an Infected escaped, including a free Infected commander in solo), FREEZE LOSS (Fuel 0), PARANOIA COLLAPSE (all crew locked or dead with 0 Infected; inverted white-on-black screen), LONE SURVIVOR (MP only: 1 or fewer players not dead at the start of a turn).
+
+## What has been built
+1. Full state machine: title, privacy curtain, role dossier (solo shows the commander's dossier, with its role and agenda), event banner, draft, select target, mission input, Fugitive trap, blood reveal, turn result, game over.
+2. Privacy curtain before each player's private screen, implemented with enterPrivacy(playerIdx, nextState) and privacyNext/privacyPlayerIdx.
+3. Win screen: winnerHeadline() and playerWon() decide the large winner line and each row's WINS/LOSES tag. In solo, a commander row is added.
+4. Touch: handleTouch(x,y). Tap moves the cursor to an element, and a second tap confirms. Any tap on a banner, curtain, dossier or game over acts as SELECT. The top-left RESTART button (8,8 to 136,40 on the HUD) asks for a second tap within 3 seconds. Restart keeps the same mode and starts a new game.
+5. Paranoia readout always shows "PARANOIA: n/5 LOW|MED|HIGH" in the bottom bar. The "0 INFECTED?" hint was removed.
+6. Sleep: a long SELECT hold plays a falling tone, shows "GOING TO SLEEP...", saves the game (saveGame, Preferences namespace "bloodtest", key "save", SaveBlob struct, including the commander fields, lastAssignedIdx and aiRoundDone), draws a wallpaper (drawWallpaper, primitives only) and deep-sleeps. On wake, setup() calls loadGame() and resumes. waitRelease ignores the wake press until SELECT is released. Game over clears the save.
+7. Solo: AI agenda turns (aiSoloTurn, soloCrewRound), crew report (crewSummary), AI sabotage intent (sabotageIntent).
+8. Placeholder art hooks: drawPortrait(slotIndex, x, y, w, h, MemberStatus) draws geometric placeholders at 72x108 with overlays for LOCKED (bars), FUGITIVE (filled with text) and DEAD (X). drawHudIcon(IconType, x, y, color) draws 16x16 geometric icons for RADIO, FUEL, DECK, PARANOIA.
+
+## Graphics work in progress (the next task)
+The user is generating 1-bit graphics to replace the placeholders. Keep the hook signatures. Inside them, replace the geometric drawing with 1-bit bitmaps, exported as C arrays with image2cpp. Check the bit order and the orientation of the export before drawing with display.drawBitmap or the equivalent Seeed_GFX call.
+- Portraits: one per crew member, shown in a 72x108 box. The status overlays (LOCKED bars, FUGITIVE, DEAD X) must still draw over the art. Need at least 3 portraits (solo: MECH. VANCE, MEDIC BLAIR, PILOT MAC, plus a commander portrait if wanted) and a generic one for PLAYER 1-4.
+- HUD icons: RADIO, FUEL, DECK, PARANOIA at 16x16.
+- Keep the MVP wireframe layout. The art is only a swap-in. Do not change the layout sizes.
+
+## Known gaps and risks
+- HOLLOW_SURVIVAL is defined but never reached.
+- Personal agendas are shown but not scored in the win/loss outcome. Full victory should require the agenda (spec section 9).
+- Solo Saboteur rival elimination is not implemented. The commander isn't in the crew roster, so a rival Infected commander can't be targeted by the AI.
+- Infection odds for the solo commander (10%) and the AI heuristics (blizzard 15%, sabotage rates) are first-pass guesses.
+- The Blizzard malfunction index is drawn only from base-deck indices 0-8. This is probably intended, but confirm.
+- Nothing has been compiled or flashed. Check for undefined functions and Seeed_GFX API differences (fillTriangle, fillCircle, drawBitmap). Also check the bb_captouch header name and the BBCapTouch API version (the Seeed docs use bb_captouch 1.3.1).
+- Touch mapping and EXT1 wake are unverified on hardware.
+- The browser mockup is out of date. It doesn't include the restart button, the solo commander dossier, the commander infection, the AI agenda turns, the crew banner or the full paranoia readout. Keep the game rules in the sketch as the source of truth.
+
+## Your task
+[Describe the next step here, for example: "Replace the placeholder portraits with the attached 1-bit art and confirm the bitmap orientation on hardware" or "Compile and fix Seeed_GFX and bb_captouch errors".]
+
+Rules for your work:
+- Make minimal, targeted changes to the attached sketch, keeping the existing structure, naming and CRLF line endings.
+- Show each change as a diff or a clearly marked replacement, and explain any hardware assumption.
+- Do not invent touch-controller registers, pin numbers or art data. Ask for the datasheet or the exported files instead.
+- Before finishing, list what is still unverified.
