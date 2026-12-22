@@ -562,6 +562,13 @@ String crewSummary() {
   return out;
 }
 
+// High paranoia makes tasks fail: 3 -> 10%, 4 -> 20%, 5 -> 30%
+bool paranoiaFails() {
+  if (paranoiaLevel < 3) return false;
+  int chance = (paranoiaLevel - 2) * 10;
+  return random(0, 100) < chance;
+}
+
 // ---- Solo AI crew: each AI acts on its own turn toward its secret agenda ----
 int aiSuspectIndex(int self) {
   int best = -1, bestScore = 0;
@@ -589,7 +596,7 @@ void aiDoRepair(int i, bool sab) {
     paranoiaLevel = min(5, paranoiaLevel + 1);
     assignClue(i, true);
     m.act = "SABOTAGED RADIO";
-  } else if (random(0, 100) < 15) {                                    // blizzard malfunction
+  } else if (random(0, 100) < 15 || paranoiaFails()) {                // blizzard malfunction or nerves
     paranoiaLevel = min(5, paranoiaLevel + 1);
     assignClue(i, false);
     m.act = "MALFUNCTION";
@@ -607,6 +614,10 @@ void aiDoScavenge(int i, bool sab) {
     paranoiaLevel = min(5, paranoiaLevel + 1);
     assignClue(i, true);
     m.act = "SABOTAGED FUEL";
+  } else if (paranoiaFails()) {
+    paranoiaLevel = min(5, paranoiaLevel + 1);
+    assignClue(i, false);
+    m.act = "FUMBLED FUEL";
   } else {
     fuelCount += 2;
     m.act = "SCAVENGED FUEL";
@@ -722,7 +733,14 @@ bannerTitle = "MISSION SABOTAGED!";
 bannerBody1 = "FUEL LINE PUNCTURED (-1 FUEL).";
 bannerBody2 = roster[targetIdx].name + " BLAMES THE BLIZZARD.";
 }
-} else if (card.blizzardMalfunction) {
+} else if (!card.blizzardMalfunction && paranoiaFails()) {
+    // Nerves: high paranoia makes the task fail with no hidden malfunction
+    paranoiaLevel = min(5, paranoiaLevel + 1);
+    assignClue(targetIdx, false);
+    bannerTitle = "TASK FAILED: NERVES";
+    bannerBody1 = card.type == CARD_REPAIR_RADIO ? "HANDS SHAKING, ANTENNA UNSTEADY (+0 RADIO)." : "HANDS SHAKING, NOTHING SALVAGED (+0 FUEL).";
+    bannerBody2 = "CREW SUSPECTS " + roster[targetIdx].name + "!";
+  } else if (card.blizzardMalfunction) {
 // Natural malfunction mimics sabotage even when Human is innocent!
 paranoiaLevel = min(5, paranoiaLevel + 1);
 assignClue(targetIdx, false);
